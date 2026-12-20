@@ -65,7 +65,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
 .stats div{background:var(--panel2);border-radius:8px;padding:8px}
 .stats b{display:block;font-size:20px;color:var(--txt)}
-#note{position:absolute;left:8px;bottom:6px;font-size:11px;color:var(--dim);line-height:1.2;z-index:3}
+#note{position:absolute;left:8px;top:6px;font-size:12px;color:#ffb0a8;line-height:1.2;z-index:20;text-shadow:0 1px 2px #000}
 </style>
 </head>
 <body>
@@ -152,7 +152,7 @@ const PLAYER_HP = 3000, SPECIAL_CD = 40;
 /* ---------- STATE ---------- */
 let state = 'title', paused = false, speed = 1, diffKey = 'normal', DF = DIFFS.normal;
 let S = [], units = [], blasts = [], fx = [], T = 0, aiT = 2, aiTurT = 3, selSlot = -1;
-let stats = {};
+let stats = {}, sudden = false;
 
 const baseCx = i => i ? W - BASE_W / 2 : BASE_W / 2;
 const front = i => i ? W - BASE_W : BASE_W;
@@ -177,7 +177,9 @@ let musicOn = true, sfxOn = true, AC = null;
 music.volume = .4;
 music.addEventListener('error', () => { $('note').textContent = 'Music file not found. Keep "Age of War - Theme Soundtrack_320k.mp3" next to index.html.'; });
 function startMusic() { if (musicOn) { const p = music.play(); if (p && p.catch) p.catch(() => {}); } }
-function ac() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (AC && AC.state === 'suspended') AC.resume(); return AC; }
+if (music.error) music.dispatchEvent(new Event('error'));
+document.addEventListener('pointerdown', () => { if (musicOn && state !== 'title' && music.paused && !music.error) startMusic(); });
+function ac() { if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (AC && AC.state === 'suspended') { const p = AC.resume(); if (p && p.catch) p.catch(() => {}); } return AC; }
 const lastS = {};
 function tone(a, type, f0, f1, dur, vol, delay) {
   const t0 = a.currentTime + (delay || 0), o = a.createOscillator(), g = a.createGain();
@@ -215,11 +217,15 @@ function sfx(k) {
 function newGame(key) {
   diffKey = key; DF = DIFFS[key];
   S = [mkSide(0, PLAYER_HP), mkSide(1, DF.eHp)];
-  units = []; blasts = []; fx = []; T = 0; aiT = 2.5; aiTurT = 3; selSlot = -1; paused = false; speed = 1;
+  units = []; blasts = []; fx = []; T = 0; aiT = 2.5; aiTurT = 3; selSlot = -1; paused = false; speed = 1; sudden = false;
   stats = { start: Date.now() };
   state = 'play';
   buildUnitButtons(); buildSlotButtons(); renderSlotPanel(); hideScreen();
   $('bPause').textContent = '⏸'; $('bSpeed').textContent = '1x';
+}
+function spawnBlocked(si) {
+  const sx = front(si) - S[si].dir * 4;
+  return units.some(u => !u.dead && u.side === si && Math.abs(u.x - sx) < u.def.r * 2 + 4);
 }
 function spawnUnit(si, def, era) {
   const s = S[si], lane = rnd(-9, 9);
@@ -234,30 +240,35 @@ function train(k) {
 }
 function canEvolve(s) { return s.era < 3 && s.xp >= EVO_XP[s.era]; }
 function evolve(si) {
+  if (!S.length || state !== 'play' || paused) return false;
   const s = S[si]; if (!canEvolve(s)) { if (si === 0) sfx('no'); return false; }
   s.era++; s.hp = Math.min(s.maxHp, s.hp + s.maxHp * .15);
   fx.push({ k: 'ring', x: baseCx(si), y: GROUND - 120, r: 10, life: .9, max: .9, c: ERAS[s.era].accent, grow: 380 });
-  sfx('evolve');
+  if (si === 0) sfx('evolve');
   if (si === 0) { buildUnitButtons(); renderSlotPanel(); }
   return true;
 }
 function unlockSlot(si, k) {
+  if (si === 0 && paused) return false;
   const s = S[si], sl = s.slots[k]; if (sl.open) return false;
   if (s.gold < SLOT_COST[k]) { if (si === 0) sfx('no'); return false; }
   s.gold -= SLOT_COST[k]; sl.open = true; if (si === 0) sfx('buy'); return true;
 }
 function buyTurret(si, k, ti) {
+  if (si === 0 && paused) return false;
   const s = S[si], sl = s.slots[k], t = ERAS[s.era].turrets[ti];
   if (!sl.open || sl.t || !t) return false;
   if (s.gold < t.cost) { if (si === 0) sfx('no'); return false; }
   s.gold -= t.cost; sl.t = t; sl.ti = ti; sl.era = s.era; sl.cd = .5; if (si === 0) sfx('buy'); return true;
 }
 function sellTurret(si, k) {
+  if (si === 0 && paused) return false;
   const s = S[si], sl = s.slots[k]; if (!sl.t) return false;
   s.gold += Math.floor(sl.t.cost / 2); sl.t = null; if (si === 0) sfx('buy'); return true;
 }
 function useSpecial(si) {
-  const s = S[si]; if (state !== 'play' || s.spCd > 0 || s.spAct > 0) { if (si === 0) sfx('no'); return false; }
+  if (!S.length) return false;
+  const s = S[si]; if (state !== 'play' || (si === 0 && paused) || s.spCd > 0 || s.spAct > 0) { if (si === 0) sfx('no'); return false; }
   s.spAct = 3; s.spAcc = 0; s.spCd = si ? DF.spCd : SPECIAL_CD; sfx('special'); return true;
 }
 
@@ -367,7 +378,8 @@ function aiStep(dt) {
     let r = Math.random() * (w[0] + w[1] + w[2]), k = 0;
     while (k < 2 && r > w[k]) { r -= w[k]; k++; }
     while (k > 0 && defs[k].cost > e.gold) k--;
-    if (defs[k].cost <= e.gold) { e.gold -= defs[k].cost; spawnUnit(1, defs[k], e.era); aiT = rnd(1.5, 2.6) / DF.spawn; }
+    if (spawnBlocked(1)) aiT = .3;
+    else if (defs[k].cost <= e.gold) { e.gold -= defs[k].cost; spawnUnit(1, defs[k], e.era); aiT = rnd(1.5, 2.6) / (DF.spawn * (1 + T / 900)); }
     else aiT = .5;
   }
   if (e.era < 3 && T >= AI_EVO[e.era] * DF.evo) { e.xp = Math.max(e.xp, EVO_XP[e.era]); evolve(1); }
@@ -397,8 +409,9 @@ function step(dt) {
   T += dt;
   const p = S[0];
   p.gold += (3 + p.era * 1.5) * dt;
-  if (p.queue.length) { p.qT += dt; const q = p.queue[0]; if (p.qT >= q.def.train) { spawnUnit(0, q.def, q.era); p.queue.shift(); p.qT = 0; } } else p.qT = 0;
+  if (p.queue.length) { p.qT += dt; const q = p.queue[0]; if (p.qT >= q.def.train && !spawnBlocked(0)) { spawnUnit(0, q.def, q.era); p.queue.shift(); p.qT = 0; } } else p.qT = 0;
   aiStep(dt);
+  if (T > 840) { const sd = (T - 840) * .02 + 3; S[0].hp -= sd * dt; S[1].hp -= sd * dt; sudden = true; }
   for (const u of units.slice()) if (!u.dead) updateUnit(u, dt);
   updateTurrets(0, dt); updateTurrets(1, dt);
   updateSpecial(0, dt); updateSpecial(1, dt);
@@ -583,12 +596,12 @@ $('slotPanel').addEventListener('click', e => {
 function ui() {
   if (!S.length) return;
   const p = S[0], e = S[1], E = ERAS[p.era];
-  setT($('eraName'), E.name); setT($('gold'), Math.floor(p.gold)); setT($('clock'), fmt(T));
+  setT($('eraName'), E.name); setT($('gold'), Math.floor(p.gold)); setT($('clock'), fmt(T) + (sudden ? ' ⚠ SUDDEN DEATH' : ''));
   const thr = p.era < 3 ? EVO_XP[p.era] : 1, xpf = p.era < 3 ? Math.min(1, p.xp / thr) : 1;
   $('xpFill').style.width = (xpf * 100) + '%'; setT($('xpTxt'), p.era < 3 ? `XP ${Math.floor(p.xp)} / ${thr}` : 'Max age');
   $('hpYou').style.width = (Math.max(0, p.hp) / p.maxHp * 100) + '%'; setT($('hpYouT'), `Your base ${Math.max(0, Math.ceil(p.hp))}`);
   $('hpFoe').style.width = (Math.max(0, e.hp) / e.maxHp * 100) + '%'; setT($('hpFoeT'), `Enemy base ${Math.max(0, Math.ceil(e.hp))}`);
-  const active = state === 'play';
+  const active = state === 'play' && !paused;
   document.querySelectorAll('#units .ub').forEach(b => setD(b, !active || p.gold < +b.dataset.cost || p.queue.length >= MAX_Q));
   // queue
   const q = $('queue'); let qh = '';
@@ -664,6 +677,12 @@ window.addEventListener('keydown', e => {
   else used = false;
   if (used) { e.preventDefault(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
 });
+cv.addEventListener('click', e => {
+  if (state !== 'play' || !S.length) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  for (let k = 0; k < 3; k++) if (Math.abs(x - turretX(0)) < 34 && y > slotY(k) - 36 && y < slotY(k) + 12) { openSlot(k); return; }
+});
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play' && !paused) togglePause(); });
 
 /* ---------- MAIN LOOP ---------- */
